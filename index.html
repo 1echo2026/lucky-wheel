@@ -952,6 +952,32 @@ body.has-bg .bg-layer { display: block; }
     return avail[avail.length - 1];
   }
 
+  function newRequestId() {
+    try {
+      if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    } catch (e) {}
+    return String(Date.now()) + '-' + Math.random().toString(16).slice(2);
+  }
+
+  /* 服务端抽奖：判定、扣库存、落库都在服务端完成，本地只负责动画 */
+  function serverDraw() {
+    if (!who || !who.phone) return Promise.resolve(null);
+    var payload = {
+      requestId: newRequestId(),
+      phone: who.phone,
+      name: who.name,
+      base: who.base,
+      gonghao: who.gonghao,
+      amount: who.amount,
+      pool: poolKey()
+    };
+    return fetch(window.location.origin + '/api/draw', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (res) { return res.json(); }).catch(function () { return null; });
+  }
+
   function spinBtnEl() { return $('wheelArea').querySelector('.lw-spin-btn'); }
 
   function setSpinUsed(label) {
@@ -969,14 +995,28 @@ body.has-bg .bg-layer { display: block; }
   function bindSpin() {
     var b = spinBtnEl();
     if (!b) return;
-    b.addEventListener('click', function () {
+    b.addEventListener('click', async function () {
       if (spinning) return;
       if (!inTimeWindow()) { showTip(isExpired() ? '本期抽奖已截止' : '活动尚未开始'); return; }
       if (who && who.phone && usedCount(who.phone) >= (cfg.maxDraws || 1)) {
         showTip('该出单手机号已抽过奖，一个出单手机号仅可抽一次');
         return;
       }
-      var prize = pickPrize();
+      var agg = await serverDraw();
+      var prize = null, fromServer = false;
+      if (agg && agg.ok) {
+        var pool = activePrizes();
+        for (var gi = 0; gi < pool.length; gi++) {
+          if (pool[gi].name === (agg.prize && agg.prize.name)) { prize = pool[gi]; break; }
+        }
+        if (!prize) prize = pickPrize();
+        fromServer = true;
+      } else if (agg && !agg.ok) {
+        showTip(agg.error || '抽奖失败，请稍后重试');
+        return;
+      } else {
+        prize = pickPrize();
+      }
       if (!prize) { showTip('本期奖品已抽完'); return; }
 
       spinning = true;
@@ -989,11 +1029,11 @@ body.has-bg .bg-layer { display: block; }
         var opts = prizeOptions(prize);
         if (!isVoid(prize) && opts.length) {
           showChoice(prize, opts, function (chosen) {
-            finalizeWin(prize, chosen);
+            finalizeWin(prize, chosen, fromServer);
             showModal(prize, chosen);
           });
         } else {
-          finalizeWin(prize, null);
+          finalizeWin(prize, null, fromServer);
           showModal(prize, null);
         }
       });
@@ -1001,8 +1041,8 @@ body.has-bg .bg-layer { display: block; }
   }
 
   /* ---------- 中奖落地：扣库存 + 写记录 + 刷计数 ---------- */
-  function finalizeWin(prize, option) {
-    if (prize.stock !== null && prize.stock !== undefined) {
+  function finalizeWin(prize, option, fromServer) {
+    if (!fromServer && prize.stock !== null && prize.stock !== undefined) {
       prize.stock -= 1;
       saveConfig(cfg);
     }
@@ -1015,7 +1055,7 @@ body.has-bg .bg-layer { display: block; }
         submitTime: new Date().toISOString(), synced: false
       };
       addRecord(rec);
-      syncRecord(rec);
+      if (!fromServer) syncRecord(rec);
     }
     $('joinedCnt').textContent = periodRecords().length + ' 人';
     var left = who && who.phone ? Math.max(0, (cfg.maxDraws || 1) - usedCount(who.phone)) : (cfg.maxDraws || 1);
