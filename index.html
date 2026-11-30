@@ -971,11 +971,42 @@ body.has-bg .bg-layer { display: block; }
       amount: who.amount,
       pool: poolKey()
     };
-    return fetch(window.location.origin + '/api/draw', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    }).then(function (res) { return res.json(); }).catch(function () { return null; });
+    /* 同一次点击只有一个 requestId：超时或断网重发时复用它，服务端才能识别为重复请求不重复扣库存 */
+    var MAX_TRY = 3;      // 首次 + 最多 2 次重试
+    var TIMEOUT = 8000;   // 单次请求 8 秒无响应视为失败
+    var attempt = 0;
+
+    function once() {
+      attempt++;
+      var ctl = null;
+      try { ctl = new AbortController(); } catch (e) { ctl = null; }
+      var timer = null;
+      var req = fetch(window.location.origin + '/api/draw', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: ctl ? ctl.signal : undefined
+      }).then(function (res) { return res.json(); });
+
+      if (ctl) {
+        timer = setTimeout(function () { try { ctl.abort(); } catch (e) {} }, TIMEOUT);
+      }
+
+      return req.then(function (json) {
+        if (timer) clearTimeout(timer);
+        /* 拿到业务结果（成功或明确拒绝）就不再重试 */
+        if (json && typeof json === 'object' && json.ok !== undefined) return json;
+        throw new Error('bad-response');
+      }).catch(function () {
+        if (timer) clearTimeout(timer);
+        if (attempt < MAX_TRY) {
+          return new Promise(function (res) { setTimeout(res, 600 * attempt); }).then(once);
+        }
+        return null;
+      });
+    }
+
+    return once();
   }
 
   function spinBtnEl() { return $('wheelArea').querySelector('.lw-spin-btn'); }
