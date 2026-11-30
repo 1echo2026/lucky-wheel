@@ -1046,7 +1046,9 @@ body.has-bg .bg-layer { display: block; }
         showTip(agg.error || '抽奖失败，请稍后重试');
         return;
       } else {
-        prize = pickPrize();
+        /* 三次都失败：不退回本地随机（否则服务端没记录，等于白送一份），只提示去核对 */
+        showTip('网络异常，本次抽奖结果未确认：请勿反复点击，稍后到「抽奖记录」页用手机号核对是否已中奖');
+        return;
       }
       if (!prize) { showTip('本期奖品已抽完'); return; }
 
