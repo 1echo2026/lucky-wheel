@@ -621,6 +621,30 @@ body.has-bg .bg-layer { display: block; }
 
   /* ---------- 页面状态 ---------- */
   var cfg = getConfig();
+  /* ---------- 远端活动配置：工作台下发的当期奖池 ---------- */
+  (function pullRemoteActivity() {
+    var sigKey = 'lw_remote_sig';
+    var origin = window.location.origin;
+    fetch(origin + '/api/activity', { cache: 'no-store' }).then(function (res) {
+      return res.ok ? res.json() : null;
+    }).then(function (j) {
+      if (!j || !j.ok || !j.config) return;
+      var remote = j.config;
+      var sig = JSON.stringify([remote.period, remote.start, remote.end, remote.prizes, remote.peakPrizes, remote.poolName, remote.peakPoolName, remote.minAmount, remote.peakAmount, remote.maxDraws]);
+      var mine = JSON.stringify([cfg.period, cfg.start, cfg.end, cfg.prizes, cfg.peakPrizes, cfg.poolName, cfg.peakPoolName, cfg.minAmount, cfg.peakAmount, cfg.maxDraws]);
+      if (sig === mine) return;
+      if (sessionStorage.getItem(sigKey) === sig) return;
+      var merged = {}, k;
+      for (k in cfg) merged[k] = cfg[k];
+      for (k in remote) merged[k] = remote[k];
+      merged.syncUrl = cfg.syncUrl || (origin + '/api/sync');
+      saveConfig(merged);
+      sessionStorage.setItem(sigKey, sig);
+      location.reload();
+    }).catch(function () {});
+  })();
+  /* 记录上报默认打到本机服务器，管理员不必逐台手机配置 syncUrl */
+  if (!cfg.syncUrl) { cfg.syncUrl = window.location.origin + '/api/sync'; saveConfig(cfg); }
   var spinning = false;
   var who = null; // {phone,name,base,gonghao}
 
